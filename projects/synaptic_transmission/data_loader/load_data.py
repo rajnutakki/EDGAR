@@ -5,6 +5,7 @@ that experiment, so one parameter set is shared across every protocol in a
 sample.  Protocols have different recording times and are padded with NaNs;
 ``stim`` is the dense, 0.1 ms stimulus grid used by the rollout.
 """
+
 from __future__ import annotations
 
 from functools import partial
@@ -34,18 +35,22 @@ def _data_file(data_path: str) -> Path:
 
 def _load_protocol(npz, dataset_name: str, equilibration_ms: float):
     """
-        Returns: time (ms) - time in ms from start of the protocol, (n_observations,)
-                 release (SV) - release observations at each time point (n_observations,)
-                 grid - time indices on the DT grid, including equilibration time (n_observations,)
+    Returns: time (ms) - time in ms from start of the protocol, (n_observations,)
+             release (SV) - release observations at each time point (n_observations,)
+             grid - time indices on the DT grid, including equilibration time (n_observations,)
     """
     time = np.asarray(npz[f"{dataset_name}__time_ms"], dtype=np.float64)
     release = np.asarray(npz[f"{dataset_name}__release_sv"], dtype=np.float64)
     if time.ndim != 1 or release.ndim != 1 or time.shape != release.shape:
-        raise ValueError(f"{dataset_name}: time and release must be matching 1-D arrays")
+        raise ValueError(
+            f"{dataset_name}: time and release must be matching 1-D arrays"
+        )
     if time.size == 0 or not np.isclose(time[0], 0.0):
         raise ValueError(f"{dataset_name}: observations must start at time zero")
     if np.any(np.diff(time) <= 0.0) or not np.all(np.isfinite(time)):
-        raise ValueError(f"{dataset_name}: times must be finite and strictly increasing")
+        raise ValueError(
+            f"{dataset_name}: times must be finite and strictly increasing"
+        )
     equilibration_steps = equilibration_ms / DT
     grid = time / DT + equilibration_steps
     if not np.allclose(grid, np.rint(grid), rtol=0.0, atol=1e-6):
@@ -71,9 +76,7 @@ def _make_split(npz, folds: tuple[tuple[str, ...], ...], equilibration_ms: float
     n_samples = len(protocols_by_fold)
     n_protocols = max(len(protocols) for protocols in protocols_by_fold)
     n_observations = max(
-        time.size
-        for protocols in protocols_by_fold
-        for (time, _, _) in protocols
+        time.size for protocols in protocols_by_fold for (time, _, _) in protocols
     )
     max_observation_index = max(
         int(obs_indices[-1])
@@ -91,11 +94,17 @@ def _make_split(npz, folds: tuple[tuple[str, ...], ...], equilibration_ms: float
     )
 
     for sample_index, protocols in enumerate(protocols_by_fold):
-        for protocol_index, (protocol_time, protocol_release, observation_indices) in enumerate(protocols):
+        for protocol_index, (
+            protocol_time,
+            protocol_release,
+            observation_indices,
+        ) in enumerate(protocols):
             n_obs = protocol_time.size
             time[sample_index, protocol_index, :n_obs] = protocol_time
             release[sample_index, protocol_index, :n_obs] = protocol_release
-            observation_index[sample_index, protocol_index, :n_obs] = observation_indices
+            observation_index[sample_index, protocol_index, :n_obs] = (
+                observation_indices
+            )
             stim[sample_index, protocol_index, observation_indices] = 1.0
 
     return {
@@ -113,16 +122,24 @@ def load_data(
     data_path: str = "",
     discovery_equilibration_ms: float = DEFAULT_DISCOVERY_EQUILIBRATION_MS,
     validation_equilibration_ms: float = DEFAULT_VALIDATION_EQUILIBRATION_MS,
+    train_on_all_data: bool = False,
     **kwargs,
 ):
-    """Load leave-one-dataset-out protocol splits for discovery and validation.
+    """Load protocol splits for discovery and validation.
 
-    Each fold is an EDGAR sample with its own fitted parameters.  The test set
-    holds out one dataset, and the scorer averages the fold losses.
+    By default, each leave-one-dataset-out fold is an EDGAR sample with its own
+    fitted parameters, and the test set holds out one dataset. If
+    ``train_on_all_data`` is true, each split instead has one sample containing
+    all datasets as protocols in both its train and test data. In either mode,
+    each protocol contributes equally to ``loss_fn``'s mean protocol RMSE.
     """
     discovery_datasets = ("dataset_01", "dataset_02", "dataset_03", "dataset_04")
     validation_datasets = (
-        "dataset_05", "dataset_06", "dataset_07", "dataset_08", "dataset_09"
+        "dataset_05",
+        "dataset_06",
+        "dataset_07",
+        "dataset_08",
+        "dataset_09",
     )
 
     def leave_one_out_folds(datasets):
@@ -131,25 +148,34 @@ def load_data(
             for held_out in datasets
         )
 
+    if train_on_all_data:
+        discovery_train_folds = discovery_test_folds = (discovery_datasets,)
+        validation_train_folds = validation_test_folds = (validation_datasets,)
+    else:
+        discovery_train_folds = leave_one_out_folds(discovery_datasets)
+        discovery_test_folds = tuple((name,) for name in discovery_datasets)
+        validation_train_folds = leave_one_out_folds(validation_datasets)
+        validation_test_folds = tuple((name,) for name in validation_datasets)
+
     with np.load(_data_file(data_path), allow_pickle=False) as npz:
         disc_train = _make_split(
             npz,
-            leave_one_out_folds(discovery_datasets),
+            discovery_train_folds,
             discovery_equilibration_ms,
         )
         disc_test = _make_split(
             npz,
-            tuple((name,) for name in discovery_datasets),
+            discovery_test_folds,
             discovery_equilibration_ms,
         )
         val_train = _make_split(
             npz,
-            leave_one_out_folds(validation_datasets),
+            validation_train_folds,
             validation_equilibration_ms,
         )
         val_test = _make_split(
             npz,
-            tuple((name,) for name in validation_datasets),
+            validation_test_folds,
             validation_equilibration_ms,
         )
 
@@ -164,6 +190,7 @@ def _initial_state(model_fn, params: dict) -> dict:
     if not callable(initial_state_fn):
         raise ValueError("synaptic models must define callable model.INITIAL_STATE")
     return initial_state_fn(params)
+
 
 @partial(jax.jit, static_argnames=("model_fn",))
 def apply_model(model_fn, data, params):
@@ -218,15 +245,18 @@ def eval_fingerprint(model_fn, params, X_eval, apply_model_fn):
 
     observation_index = protocol_data["_observation_index"]
     safe_index = jnp.maximum(observation_index, 0)
-    release = jnp.take_along_axis(
-        model_output["release"], safe_index, axis=-1
-    )
+    release = jnp.take_along_axis(model_output["release"], safe_index, axis=-1)
     valid = (observation_index >= 0) & jnp.isfinite(protocol_data["release"])
     return jnp.where(valid, release, 0.0)
 
 
 def loss_fn(model_output, data):
-    """Calculate per-sample RMSE over all non-padded observations."""
+    """Return each sample's mean protocol RMSE over non-padded observations.
+
+    Observations are pooled within each protocol to compute its RMSE; protocol
+    RMSEs are then averaged equally within each sample. EDGAR averages the
+    returned per-sample losses across samples.
+    """
     target = data["release"]  # (n_samples, n_protocols, n_observations)
     observation_index = data["_observation_index"]
     valid = (observation_index >= 0) & jnp.isfinite(target)
@@ -238,12 +268,16 @@ def loss_fn(model_output, data):
     )
     residual = jnp.where(valid, predicted_release - target, 0.0)
     squared_error = residual**2
-    observation_axes = tuple(range(1, squared_error.ndim))
-    counts = jnp.sum(valid, axis=observation_axes)
-    mean_squared_error = (
-        jnp.sum(squared_error, axis=observation_axes) / jnp.maximum(counts, 1)
-    )
-    return jnp.sqrt(mean_squared_error)
+    counts = jnp.sum(valid, axis=-1)
+    mean_squared_error = jnp.sum(squared_error, axis=-1) / jnp.maximum(counts, 1)
+    protocol_rmse = jnp.sqrt(mean_squared_error)
+    valid_protocols = counts > 0
+    protocol_count = jnp.sum(valid_protocols, axis=1)
+    sample_loss = jnp.sum(
+        jnp.where(valid_protocols, protocol_rmse, 0.0), axis=1
+    ) / jnp.maximum(protocol_count, 1)
+    return sample_loss
+
 
 def _read_bm_parameters(path: Path) -> dict[str, float]:
     values: dict[str, float] = {}
