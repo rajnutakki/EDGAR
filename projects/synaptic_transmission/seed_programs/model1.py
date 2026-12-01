@@ -42,18 +42,18 @@ def model(hidden_state, y_prev, params):
 
     P = y_prev.get("stim_prev", y_prev.get("P_prev", 0.0))
 
-    b1 = params["b1"]
-    b2 = params["b2"]
-    b3 = params["b3"]
-    Pf = params["Pf"]
-    k = params["k"]
-    k_1 = params["k_1"]
-    deltaca = params["deltaca"]
-    cadecay = params["cadecay"]
-    k2rest = params["k2rest"]
-    k1rest = params["k1rest"]
-    s1 = params["s1"]
-    s2 = params["s2"]
+    b1 = jnp.maximum(params["b1"], 0.0)
+    b2 = jnp.maximum(params["b2"], 0.0)
+    b3 = jnp.maximum(params["b3"], 0.0)
+    Pf = jnp.maximum(params["Pf"], 0.0)
+    k = jnp.maximum(params["k"], 0.0)
+    k_1 = jnp.maximum(params["k_1"], 0.0)
+    deltaca = jnp.maximum(params["deltaca"], 0.0)
+    cadecay = jnp.maximum(params["cadecay"], 0.0)
+    k2rest = jnp.maximum(params["k2rest"], 0.0)
+    k1rest = jnp.maximum(params["k1rest"], 0.0)
+    s1 = jnp.maximum(params["s1"], 0.0)
+    s2 = jnp.maximum(params["s2"], 0.0)
 
     # Modulation-dependent transition rate constants
     sigma2 = s2 * cadecay / deltaca
