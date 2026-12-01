@@ -44,19 +44,19 @@ def model(hidden_state, y_prev, params):
 
     P = y_prev.get("stim_prev", y_prev.get("P_prev", 0.0))
 
-    N = params["N"]
-    Pf = params["Pf"]
-    b2 = params["b2"]
-    b3 = params["b3"]
-    k = params["k"]
-    k5 = params["k5"]
-    deltaca = params["deltaca"]
-    cadecay = params["cadecay"]
-    k2rest = params["k2rest"]
-    k1rest = params["k1rest"]
-    s1 = params["s1"]
-    s2 = params["s2"]
-    NRPoverN = params["NRPoverN"]
+    N = jnp.maximum(params["N"], 0.0)
+    Pf = jnp.maximum(params["Pf"], 0.0)
+    b2 = jnp.maximum(params["b2"], 0.0)
+    b3 = jnp.maximum(params["b3"], 0.0)
+    k = jnp.maximum(params["k"], 0.0)
+    k5 = jnp.maximum(params["k5"], 0.0)
+    deltaca = jnp.maximum(params["deltaca"], 0.0)
+    cadecay = jnp.maximum(params["cadecay"], 0.0)
+    k2rest = jnp.maximum(params["k2rest"], 0.0)
+    k1rest = jnp.maximum(params["k1rest"], 0.0)
+    s1 = jnp.maximum(params["s1"], 0.0)
+    s2 = jnp.maximum(params["s2"], 0.0)
+    NRPoverN = jnp.maximum(params["NRPoverN"], 0.0)
 
     # Functions
     N_RP = N * NRPoverN
