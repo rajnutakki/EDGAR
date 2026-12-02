@@ -291,19 +291,24 @@ def equilibration_penalty(model_output, data):
     if not state_names:
         raise ValueError("equilibration penalty requires at least one state variable")
 
-    state_shape = model_output[state_names[0]].shape
-    n_samples, n_protocols, n_steps = state_shape
     equilibration_steps = jnp.rint(data["_equilibration_time"] / DT).astype(jnp.int32)
-    step_indices = jnp.arange(n_steps)[None, None, :]
-    in_window = (step_indices >= equilibration_steps[..., None] - int(500 / DT)) & (
-        step_indices < equilibration_steps[..., None]
-    )
+    window_steps = int(500 / DT)
+    start_indices = equilibration_steps - window_steps - 1
 
     per_state_norms = []
     for name in state_names:
-        changes = jnp.diff(model_output[name], axis=-1, prepend=model_output[name][..., :1])
-        squared_change = jnp.where(in_window, changes**2, 0.0)
-        per_state_norms.append(jnp.sqrt(jnp.sum(squared_change, axis=-1)))
+        traces = model_output[name]
+
+        def window_norm(trace, start_index):
+            window = jax.lax.dynamic_slice_in_dim(
+                trace, start_index, window_steps + 1, axis=0
+            )
+            changes = jnp.diff(window)
+            return jnp.sqrt(jnp.sum(changes**2))
+
+        flat_traces = traces.reshape((-1, traces.shape[-1]))
+        norms = jax.vmap(window_norm)(flat_traces, start_indices.reshape(-1))
+        per_state_norms.append(norms.reshape(start_indices.shape))
     protocol_penalty = jnp.mean(jnp.stack(per_state_norms, axis=-1), axis=-1)
     return jnp.mean(protocol_penalty, axis=1)
 

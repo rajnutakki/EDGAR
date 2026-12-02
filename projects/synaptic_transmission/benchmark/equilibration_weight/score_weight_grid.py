@@ -112,6 +112,8 @@ def main() -> None:
 
     scoring_config = copy.deepcopy(spec.scoring)
     scoring_config["param_penalty_weight"] = 0.0
+    scoring_config["max_workers"] = 2
+    scoring_config["timeout_s"] = 3600.0
     combined = Population()
 
     for weight in LAMBDA_WEIGHTS:

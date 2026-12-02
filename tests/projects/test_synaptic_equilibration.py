@@ -34,14 +34,16 @@ def test_equilibration_penalty_averages_statewise_temporal_norms_and_jits():
 
 def test_synaptic_loss_combines_rmse_and_weighted_equilibration_penalty_under_jit():
     _, _, loss_fn = _load_synaptic_functions()
+    n_steps = 5002
+    state = jnp.zeros((1, 1, n_steps)).at[0, 0, 5000:].set(3.0)
     output = {
         "release": jnp.array([[[1.0, 1.0]]]),
-        "state": jnp.array([[[0.0, 3.0]]]),
+        "state": state,
     }
     data = {
         "release": jnp.zeros((1, 1, 2)),
         "_observation_index": jnp.array([[[0, 1]]]),
-        "_equilibration_time": jnp.array([[0.2]]),
+        "_equilibration_time": jnp.array([[500.1]]),
     }
     # RMSE = 1; state increment is 3, hence weighted penalty is 6.
     compiled_loss = jax.jit(
