@@ -250,7 +250,7 @@ def eval_fingerprint(model_fn, params, X_eval, apply_model_fn):
     return jnp.where(valid, release, 0.0)
 
 
-def loss_fn(model_output, data):
+def release_rmse(model_output, data):
     """Return each sample's mean protocol RMSE over non-padded observations.
 
     Observations are pooled within each protocol to compute its RMSE; protocol
@@ -277,6 +277,55 @@ def loss_fn(model_output, data):
         jnp.where(valid_protocols, protocol_rmse, 0.0), axis=1
     ) / jnp.maximum(protocol_count, 1)
     return sample_loss
+
+
+def equilibration_penalty(model_output, data):
+    """Return the unweighted per-sample state-drift penalty.
+
+    For each protocol, this averages the temporal L2 change of each state
+    variable over its final 500 ms of equilibration, then averages over
+    protocols. State variables are treated equally as specified by the project
+    objective. ``time`` and ``release`` outputs are not state variables.
+    """
+    state_names = [key for key in model_output if key not in {"release", "time"}]
+    if not state_names:
+        raise ValueError("equilibration penalty requires at least one state variable")
+
+    equilibration_steps = jnp.rint(data["_equilibration_time"] / DT).astype(jnp.int32)
+    window_steps = int(500 / DT)
+    start_indices = equilibration_steps - window_steps - 1
+
+    per_state_norms = []
+    for name in state_names:
+        traces = model_output[name]
+
+        def window_norm(trace, start_index):
+            window = jax.lax.dynamic_slice_in_dim(
+                trace, start_index, window_steps + 1, axis=0
+            )
+            changes = jnp.diff(window)
+            return jnp.sqrt(jnp.sum(changes**2))
+
+        flat_traces = traces.reshape((-1, traces.shape[-1]))
+        norms = jax.vmap(window_norm)(flat_traces, start_indices.reshape(-1))
+        per_state_norms.append(norms.reshape(start_indices.shape))
+    protocol_penalty = jnp.mean(jnp.stack(per_state_norms, axis=-1), axis=-1)
+    return jnp.mean(protocol_penalty, axis=1)
+
+
+def loss_fn(model_output, data, *, equilibration_penalty_weight=0.0):
+    """Combine release RMSE with a weighted state-equilibration penalty.
+
+    ``equilibration_penalty_weight`` is configured through scoring.loss_kwargs.
+    A zero weight preserves compatibility with output/data that lack states or
+    equilibration metadata.
+    """
+    rmse = release_rmse(model_output, data)
+    if equilibration_penalty_weight == 0.0:
+        return rmse
+    return rmse + equilibration_penalty_weight * equilibration_penalty(
+        model_output, data
+    )
 
 
 def _read_bm_parameters(path: Path) -> dict[str, float]:

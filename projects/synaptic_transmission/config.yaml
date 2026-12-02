@@ -29,6 +29,9 @@ llms:
 scoring:
   timeout_s: 1200
   param_penalty_weight: 0.01
+  # Calibrate across values before choosing a non-zero production weight.
+  loss_kwargs:
+    equilibration_penalty_weight: 0.0
   optimizer: "scipy"
   jax_backend: "cpu"
   max_workers: 4
