@@ -405,7 +405,7 @@ class ScoringConfig(_LaxModel):
     model_config = ConfigDict(extra="ignore", validate_assignment=True)
 
     param_penalty_weight: float
-    loss_kwargs: dict = field(default_factory=dict)
+    loss_kwargs: dict
     timeout_s: float
     banned_strings: list[str]
     n_param_ests: int
