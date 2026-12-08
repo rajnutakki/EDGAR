@@ -97,7 +97,7 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "test[auto]: improve test coverage"
+          git commit -m "test(auto): improve test coverage"
           gh auth setup-git
           git push --set-upstream origin "$BRANCH_NAME"
 
@@ -117,5 +117,5 @@ jobs:
             --repo rajnutakki/EDGAR \
             --base "$BASE_BRANCH" \
             --head "$BRANCH_NAME" \
-            --title "test[auto]: improve test coverage" \
+            --title "test(auto): improve test coverage" \
             --body-file "$PR_BODY"

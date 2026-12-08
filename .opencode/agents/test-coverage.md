@@ -17,7 +17,8 @@ Workflow:
 4. Run the modified/new tests. If the tests fail do they correctly test the intended behaviour of the source code? Read the documentation and related calls to understand this.
 If not, fix the test to correctly test the intended behaviour.
 5. Run `uv run pytest` again. Fix failures to existing tests caused by your changes, without changing any semantics of existing tests.
-6. Produce the final report.
+6. Run `uvx ruff check --fix .` and `uvx ruff format .`, fix any outstanding errors.
+7. Produce the final report.
 
 Final report requirements:
 - End your response with a Markdown report using these headings:
