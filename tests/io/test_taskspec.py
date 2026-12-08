@@ -160,6 +160,49 @@ def test_fromconfig_no_plot_fn():
     assert taskspec.plot_fn is None
 
 
+@pytest.mark.parametrize("implementation", ["class", "function"])
+def test_fromconfig_loads_new_diagnostics_api(tmp_path, implementation):
+    """New diagnostics.py supports either a Diagnostics class or function."""
+    project_dir = tmp_path / "new_diagnostics_task"
+    shutil.copytree(Path("tests/io/test_task_no_image"), project_dir)
+    diag_dir = project_dir / "diagnostics"
+    diag_dir.mkdir()
+    if implementation == "class":
+        source = """
+class Diagnostics:
+    def plot_model_fits(self, value):
+        return ('class', value)
+"""
+        expected = ("class", 7)
+    else:
+        source = """
+def plot_model_fits(value):
+    return ('function', value)
+"""
+        expected = ("function", 7)
+    (diag_dir / "diagnostics.py").write_text(source)
+
+    spec = TaskSpec.from_config(Config.from_yaml(project_dir / "config.yaml"))
+
+    assert spec.diagnostics is not None
+    assert spec.plot_fn(7) == expected
+
+
+def test_new_diagnostics_takes_precedence_over_legacy_plot(tmp_path):
+    project_dir = tmp_path / "diagnostics_precedence_task"
+    shutil.copytree(Path("tests/io/test_task_no_image"), project_dir)
+    diag_dir = project_dir / "diagnostics"
+    diag_dir.mkdir()
+    (diag_dir / "diagnostics.py").write_text("def plot_model_fits(value): return 'new'")
+    legacy_dir = project_dir / "image_feedback"
+    legacy_dir.mkdir()
+    (legacy_dir / "plot.py").write_text("def plot_model_fits(value): return 'legacy'")
+
+    spec = TaskSpec.from_config(Config.from_yaml(project_dir / "config.yaml"))
+
+    assert spec.plot_fn("input") == "new"
+
+
 def test_fromconfig_loads_custom_apply_model(tmp_path):
     """TaskSpec loads and exposes a project's custom apply_model function."""
     source_project = Path("tests/io/test_task")
