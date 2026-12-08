@@ -15,17 +15,14 @@ import os
 from functools import partial
 from pathlib import Path
 import sys
-
-import numpy as np
-
-REPO_ROOT = Path(__file__).resolve().parents[4]
-sys.path.insert(0, str(REPO_ROOT))
-
 from edgar.evolution.island import seed
 from edgar.evolution.population import Population
 from edgar.io.config import Config
 from edgar.io.task_spec import TaskSpec
 from edgar.scoring.scoring import score
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(REPO_ROOT))
 
 
 if not hasattr(sys.modules["__main__"], "__spec__"):
@@ -39,7 +36,7 @@ if "--xla_gpu_enable_command_buffer=" not in _xla_flags:
 
 # Broad pilot grid; refine around the knee once raw penalty and RMSD results
 # have been inspected. At lambda=0 this reproduces the unregularized objective.
-LAMBDA_WEIGHTS = (0.0, 1.0, 10.0, 100.0, 1_000.0, 10_000.0)
+LAMBDA_WEIGHTS = (1e2, 1e3, 1e4, 1e5)
 
 # BM parameter values used by the all-protocol benchmark. They are only starting
 # points: EDGAR optimizes them separately on discovery and validation.
@@ -82,7 +79,11 @@ OUTPUT_POPULATION = OUTPUT_DIR / "scored_seed_weight_grid.jsonl"
 
 def _fixed_bm_estimator(params: dict[str, float]) -> str:
     lines = [f"        {name!r}: {value!r}," for name, value in params.items()]
-    return "def parameter_estimator(data):\n    return {\n" + "\n".join(lines) + "\n    }\n"
+    return (
+        "def parameter_estimator(data):\n    return {\n"
+        + "\n".join(lines)
+        + "\n    }\n"
+    )
 
 
 def _make_programs(seed_programs, weight: float):

@@ -16,11 +16,34 @@ disabled so the scored objective is release RMSE plus the weighted state-drift
 penalty. The final scored programs are saved together to
 `scored_seed_weight_grid.jsonl`.
 
+The rollout averages statewise temporal L2 norms over the final 10 ms of
+equilibration. Three scans isolate the short penalty window from the rest of
+the rollout, allowing JAX to discard other dense state outputs during fitting;
+full traces remain available for plotting. The loader's `_protocol_stim` view
+provides a static equilibration boundary under JIT. Older data without this
+field fall back to online accumulation. The window is set by
+`EQUILIBRATION_WINDOW_MS` in the data loader. Dense outputs without a precomputed
+penalty remain supported by the loss.
+
+Compare warmed scalar-loss evaluation times (excluding compilation and data
+transfer) for the original dense penalty, online accumulation, and split scans:
+
+```bash
+uv run python projects/synaptic_transmission/benchmark/equilibration_weight/benchmark_penalty.py
+```
+
+This uses `scoring.jax_backend` from the project config and checks loss agreement
+for both seed models on both splits. CPU XLA can cross its small-while-loop
+hoisting threshold when the penalty is enabled, replacing an efficient compiled
+loop with per-operation runtime dispatch. Isolating the short penalty window
+avoids that overhead on the long scans without requiring compiler overrides.
+Reload data after updating the loader to obtain the `_protocol_stim` field.
+
 The plotting script reloads the population and writes `plots/` containing:
 
 - `equilibration_by_weight.png`: one row per weight and four model/split
-  columns, showing each state over the final 500 ms and annotating the raw
-  (unweighted) equilibration penalty.
+  columns, showing each state over the full unstimulated equilibration period
+  and annotating the raw (unweighted) equilibration penalty.
 - `protocol_fits_discover.png` and `protocol_fits_validate.png`: per-protocol
   fits and residuals with all weights overlaid; each model panel reports mean
   protocol RMSD for every weight.

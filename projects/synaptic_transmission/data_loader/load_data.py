@@ -4,6 +4,9 @@ One EDGAR sample is one experiment.  Its observations are the protocols run on
 that experiment, so one parameter set is shared across every protocol in a
 sample.  Protocols have different recording times and are padded with NaNs;
 ``stim`` is the dense, 0.1 ms stimulus grid used by the rollout.
+``_protocol_stim`` is its post-equilibration view; its length supplies the
+static scan boundary needed to evaluate state drift without retaining the
+entire state trajectory during fitting.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ DT = 0.1
 DEFAULT_DATA_PATH = "/home/rajah/projects/synaptic_transmission/dataset/data.npz"
 DEFAULT_DISCOVERY_EQUILIBRATION_MS = 30_000.0
 DEFAULT_VALIDATION_EQUILIBRATION_MS = 24_000.0
+EQUILIBRATION_WINDOW_MS = 500.0
 
 
 def _data_file(data_path: str) -> Path:
@@ -107,10 +111,14 @@ def _make_split(npz, folds: tuple[tuple[str, ...], ...], equilibration_ms: float
             )
             stim[sample_index, protocol_index, observation_indices] = 1.0
 
+    equilibration_steps = int(np.rint(equilibration_ms / DT))
     return {
         "release": release,
         "time": time,
         "stim": stim,
+        # A view of the protocol grid supplies a static equilibration boundary
+        # under JIT; unlike array values, its length is known during tracing.
+        "_protocol_stim": stim[:, :, equilibration_steps:],
         "_observation_index": observation_index,
         "_equilibration_time": np.full(
             (n_samples, n_protocols), equilibration_ms, dtype=np.float64
@@ -194,35 +202,107 @@ def _initial_state(model_fn, params: dict) -> dict:
 
 @partial(jax.jit, static_argnames=("model_fn",))
 def apply_model(model_fn, data, params):
+    """Return dense plotting traces and a per-protocol drift penalty.
+
+    Loader data include ``_protocol_stim``, whose length fixes the equilibration
+    boundary at tracing time. Three scans isolate the short penalty window, so
+    fitting can eliminate state outputs outside it. Full traces are retained
+    for plotting. Older data without this field use an online accumulator.
+    """
     stim = data["stim"]
 
-    def per_sample(stim_s, params_s):
+    def per_sample(stim_s, equilibration_s, params_s):
 
         init_hidden_state = _initial_state(model_fn, params_s)
+        window_steps = int(EQUILIBRATION_WINDOW_MS / DT)
 
-        def step(carry, stim):
-            hidden_state, release_prev = carry
-            new_hidden_state, release_next = model_fn(
-                hidden_state,
-                {"stim_prev": stim, "release_prev": release_prev},
-                params_s,
-            )
-            output = {**new_hidden_state, "release": release_next}
-            return (new_hidden_state, release_next), output
+        def per_protocol(stim_p, equilibration_ms):
+            def transition(carry, stimulus):
+                hidden_state, release_prev = carry
+                new_hidden_state, release_next = model_fn(
+                    hidden_state,
+                    {"stim_prev": stimulus, "release_prev": release_prev},
+                    params_s,
+                )
+                return (new_hidden_state, release_next), {
+                    **new_hidden_state,
+                    "release": release_next,
+                }
 
-        def per_protocol(stim_p):
+            if "_protocol_stim" in data:
+                equilibration_steps = stim_p.shape[0] - data["_protocol_stim"].shape[-1]
+                window_start = equilibration_steps - window_steps - 1
+                if 0 <= window_start and equilibration_steps <= stim_p.shape[0]:
+                    carry = (init_hidden_state, jnp.zeros((), dtype=stim_p.dtype))
+                    carry, before = jax.lax.scan(
+                        transition, carry, stim_p[:window_start]
+                    )
+                    carry, window = jax.lax.scan(
+                        transition, carry, stim_p[window_start:equilibration_steps]
+                    )
+                    _, after = jax.lax.scan(
+                        transition, carry, stim_p[equilibration_steps:]
+                    )
+                    dense_output = jax.tree_util.tree_map(
+                        lambda a, b, c: jnp.concatenate((a, b, c)),
+                        before,
+                        window,
+                        after,
+                    )
+                    dense_output["time"] = jnp.arange(stim_p.shape[0]) * DT
+                    dense_output["_equilibration_penalty"] = jnp.mean(
+                        jnp.stack(
+                            [
+                                jnp.sqrt(jnp.sum(jnp.diff(window[name]) ** 2))
+                                for name in init_hidden_state
+                            ]
+                        )
+                    )
+                    return dense_output
+
+            # Match dynamic_slice's negative-index wrapping and start clamping.
+            start = jnp.rint(equilibration_ms / DT).astype(jnp.int32) - window_steps - 1
+            start = jnp.where(start < 0, start + stim_p.shape[0], start)
+            start = jnp.clip(start, 0, stim_p.shape[0] - window_steps - 1)
+
+            def step(carry, inputs):
+                hidden_state, release_prev, squared_changes = carry
+                index, stimulus = inputs
+                (new_hidden_state, release_next), output = transition(
+                    (hidden_state, release_prev), stimulus
+                )
+                in_window = (index > start) & (index <= start + window_steps)
+                squared_changes = jax.tree_util.tree_map(
+                    lambda total, new, old: (
+                        total + jnp.where(in_window, (new - old) ** 2, 0.0)
+                    ),
+                    squared_changes,
+                    new_hidden_state,
+                    hidden_state,
+                )
+                return (new_hidden_state, release_next, squared_changes), output
+
             initial_release = jnp.zeros((), dtype=stim_p.dtype)
-            _, dense_output = jax.lax.scan(
+            initial_changes = jax.tree_util.tree_map(jnp.zeros_like, init_hidden_state)
+            (_, _, squared_changes), dense_output = jax.lax.scan(
                 step,
-                (init_hidden_state, initial_release),
-                stim_p,
+                (init_hidden_state, initial_release, initial_changes),
+                (jnp.arange(stim_p.shape[0]), stim_p),
             )
             dense_output["time"] = jnp.arange(stim_p.shape[0]) * DT
+            dense_output["_equilibration_penalty"] = jnp.mean(
+                jnp.stack(
+                    [
+                        jnp.sqrt(total)
+                        for total in jax.tree_util.tree_leaves(squared_changes)
+                    ]
+                )
+            )
             return dense_output
 
-        return jax.vmap(per_protocol)(stim_s)
+        return jax.vmap(per_protocol)(stim_s, equilibration_s)
 
-    return jax.vmap(per_sample, in_axes=(0, 0))(stim, params)
+    return jax.vmap(per_sample)(stim, data["_equilibration_time"], params)
 
 
 def eval_fingerprint(model_fn, params, X_eval, apply_model_fn):
@@ -283,16 +363,20 @@ def equilibration_penalty(model_output, data):
     """Return the unweighted per-sample state-drift penalty.
 
     For each protocol, this averages the temporal L2 change of each state
-    variable over its final 500 ms of equilibration, then averages over
+    variable over its final 10 ms of equilibration, then averages over
     protocols. State variables are treated equally as specified by the project
-    objective. ``time`` and ``release`` outputs are not state variables.
+    objective. Uses the online accumulator when available; otherwise computes
+    the same penalty from dense traces. ``time`` and ``release`` are not states.
     """
+    if "_equilibration_penalty" in model_output:
+        return jnp.mean(model_output["_equilibration_penalty"], axis=1)
+
     state_names = [key for key in model_output if key not in {"release", "time"}]
     if not state_names:
         raise ValueError("equilibration penalty requires at least one state variable")
 
     equilibration_steps = jnp.rint(data["_equilibration_time"] / DT).astype(jnp.int32)
-    window_steps = int(500 / DT)
+    window_steps = int(EQUILIBRATION_WINDOW_MS / DT)
     start_indices = equilibration_steps - window_steps - 1
 
     per_state_norms = []

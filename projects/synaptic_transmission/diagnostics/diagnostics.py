@@ -89,7 +89,11 @@ class Diagnostics(BaseDiagnostics):
                 release = np.asarray(output["release"])
                 output_time = np.asarray(output["time"])
                 dt = float(output_time[0, 0, 1] - output_time[0, 0, 0])
-                state_keys = [key for key in output if key not in {"release", "time"}]
+                state_keys = [
+                    key
+                    for key in output
+                    if key not in {"release", "time", "_equilibration_penalty"}
+                ]
                 for key in state_keys:
                     if key not in state_colours:
                         state_colours[key] = model_colours(len(state_colours) % 10)

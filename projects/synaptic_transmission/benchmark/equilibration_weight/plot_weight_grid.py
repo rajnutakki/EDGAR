@@ -1,3 +1,4 @@
+# ruff: noqa: E402
 """Plot state equilibration and protocol fits for the lambda-weight grid.
 
 The equilibration figure has one row per weight and four columns: model 1
@@ -26,13 +27,12 @@ jax.config.update("jax_enable_x64", True)
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
 import numpy as np
-
-REPO_ROOT = Path(__file__).resolve().parents[4]
-sys.path.insert(0, str(REPO_ROOT))
-
 from edgar.evolution.population import Population
 from edgar.io.config import Config
 from edgar.io.task_spec import TaskSpec
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(REPO_ROOT))
 
 
 HERE = Path(__file__).resolve().parent
@@ -52,7 +52,9 @@ def _load_project_helpers(project_dir: Path):
 def _program_weight(program) -> float:
     match = WEIGHT_PATTERN.search(program.name or "")
     if match is None:
-        raise ValueError(f"Cannot read lambda weight from program name {program.name!r}")
+        raise ValueError(
+            f"Cannot read lambda weight from program name {program.name!r}"
+        )
     return float(match.group(1))
 
 
@@ -82,7 +84,10 @@ def _run_rollouts(spec, population, split_data, release_rmse, penalty_fn):
     for program in population:
         model_fn = program.compile_model()
         weight = _program_weight(program)
-        model_name = next((name for name in MODEL_NAMES if (program.name or "").startswith(name)), None)
+        model_name = next(
+            (name for name in MODEL_NAMES if (program.name or "").startswith(name)),
+            None,
+        )
         if model_name is None:
             raise ValueError(f"Unrecognized seed model in {program.name!r}")
         for split in ("discover", "validate"):
@@ -112,7 +117,9 @@ def _run_rollouts(spec, population, split_data, release_rmse, penalty_fn):
 def _plot_equilibration(records, dt: float) -> None:
     weights = sorted({key[2] for key in records})
     fig, axes = plt.subplots(
-        len(weights), 4, squeeze=False,
+        len(weights),
+        4,
+        squeeze=False,
         figsize=(18, max(3.0 * len(weights), 5.0)),
         sharex=True,
         layout="constrained",
@@ -133,20 +140,23 @@ def _plot_equilibration(records, dt: float) -> None:
             data = record["data"]
             eq_ms = float(np.asarray(data["_equilibration_time"])[0, 0])
             eq_steps = int(round(eq_ms / dt))
-            window_steps = int(round(500.0 / dt))
-            start, stop = eq_steps - window_steps, eq_steps
-            time_ms = (np.arange(window_steps) + 1) * dt - 500.0
+            start, stop = 0, eq_steps
+            time_ms = (np.arange(eq_steps) + 1) * dt - eq_ms
             for key in output:
-                if key in {"release", "time"}:
+                if key in {"release", "time", "_equilibration_penalty"}:
                     continue
                 if key not in state_colors:
                     state_colors[key] = cmap(len(state_colors) % 10)
                 trace = np.asarray(output[key])[0, 0, start:stop]
                 axis.plot(time_ms, trace, color=state_colors[key], lw=1.1, label=key)
             axis.text(
-                0.98, 0.96,
+                0.98,
+                0.96,
                 f"λ={weight:g}\nraw penalty={record['raw_penalty']:.4g}",
-                transform=axis.transAxes, ha="right", va="top", fontsize="small",
+                transform=axis.transAxes,
+                ha="right",
+                va="top",
+                fontsize="small",
                 bbox={"facecolor": "white", "alpha": 0.8, "edgecolor": "none"},
             )
             if row == 0:
@@ -158,8 +168,10 @@ def _plot_equilibration(records, dt: float) -> None:
             axis.grid(alpha=0.25)
     handles, labels = axes[0, 0].get_legend_handles_labels()
     if handles:
-        fig.legend(handles, labels, loc="outside lower center", ncols=min(6, len(labels)))
-    fig.suptitle("Final 500 ms of unstimulated equilibration")
+        fig.legend(
+            handles, labels, loc="outside lower center", ncols=min(6, len(labels))
+        )
+    fig.suptitle("Full unstimulated equilibration period")
     fig.savefig(OUTPUT_DIR / "equilibration_by_weight.png", dpi=180)
     plt.close(fig)
 
@@ -169,7 +181,9 @@ def _plot_fits(records, split: str) -> None:
     sample_data = records[(MODEL_NAMES[0], split, weights[0])]["data"]
     n_protocols = np.asarray(sample_data["release"]).shape[1]
     fig, axes = plt.subplots(
-        4, n_protocols, squeeze=False,
+        4,
+        n_protocols,
+        squeeze=False,
         figsize=(4.1 * n_protocols, 10),
         sharex="col",
         gridspec_kw={"height_ratios": [3, 1, 3, 1]},
@@ -188,13 +202,20 @@ def _plot_fits(records, split: str) -> None:
             indices = np.asarray(data["_observation_index"])[0, protocol_index]
             valid = (indices >= 0) & np.isfinite(target) & np.isfinite(time)
             obs_time, observed = time[valid], target[valid]
-            fit_axis.plot(obs_time, observed, "kx-", ms=4, lw=0.9, label="Data", zorder=5)
+            fit_axis.plot(
+                obs_time, observed, "kx-", ms=4, lw=0.9, label="Data", zorder=5
+            )
             for color, weight in zip(colors, weights, strict=True):
                 record = records[(model_name, split, weight)]
                 dense = np.asarray(record["output"]["release"])[0, protocol_index]
                 predicted = dense[indices[valid].astype(int)]
                 fit_axis.plot(
-                    obs_time, predicted, "o-", color=color, ms=3, lw=1.0,
+                    obs_time,
+                    predicted,
+                    "o-",
+                    color=color,
+                    ms=3,
+                    lw=1.0,
                     label=f"λ={weight:g}",
                 )
                 residual_axis.plot(
@@ -213,8 +234,13 @@ def _plot_fits(records, split: str) -> None:
                     for weight in weights
                 )
                 fit_axis.text(
-                    0.02, 0.98, summary, transform=fit_axis.transAxes,
-                    ha="left", va="top", fontsize="x-small",
+                    0.02,
+                    0.98,
+                    summary,
+                    transform=fit_axis.transAxes,
+                    ha="left",
+                    va="top",
+                    fontsize="x-small",
                     bbox={"facecolor": "white", "alpha": 0.85, "edgecolor": "none"},
                 )
     handles, labels = axes[0, 0].get_legend_handles_labels()
@@ -230,12 +256,22 @@ def _plot_tradeoff(records) -> None:
     markers = {"discover": "o", "validate": "s"}
     for axis, model_name in zip(axes, MODEL_NAMES, strict=True):
         for split, color in (("discover", "#0072B2"), ("validate", "#D55E00")):
-            x = [records[(model_name, split, weight)]["raw_penalty"] for weight in weights]
-            y = [records[(model_name, split, weight)]["mean_rmsd"] for weight in weights]
+            x = [
+                records[(model_name, split, weight)]["raw_penalty"]
+                for weight in weights
+            ]
+            y = [
+                records[(model_name, split, weight)]["mean_rmsd"] for weight in weights
+            ]
             axis.plot(x, y, color=color, marker=markers[split], label=split)
             for weight, penalty, rmsd in zip(weights, x, y, strict=True):
-                axis.annotate(f"λ={weight:g}", (penalty, rmsd), xytext=(4, 4),
-                              textcoords="offset points", fontsize="x-small")
+                axis.annotate(
+                    f"λ={weight:g}",
+                    (penalty, rmsd),
+                    xytext=(4, 4),
+                    textcoords="offset points",
+                    fontsize="x-small",
+                )
         axis.set_xscale("symlog", linthresh=1e-5)
         axis.set_title(model_name)
         axis.set_xlabel("Unweighted equilibration penalty (lower is better)")
@@ -275,9 +311,16 @@ def main() -> None:
         writer = csv.DictWriter(
             stream,
             fieldnames=(
-                "program", "model", "lambda", "split", "dataset",
-                "protocol_rmsd", "mean_protocol_rmsd", "unweighted_penalty",
-                "weighted_penalty", "total_objective",
+                "program",
+                "model",
+                "lambda",
+                "split",
+                "dataset",
+                "protocol_rmsd",
+                "mean_protocol_rmsd",
+                "unweighted_penalty",
+                "weighted_penalty",
+                "total_objective",
             ),
         )
         writer.writeheader()
