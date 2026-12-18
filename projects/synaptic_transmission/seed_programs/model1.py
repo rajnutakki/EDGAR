@@ -77,15 +77,17 @@ def model(hidden_state, y_prev, params):
     J7 = P * deltaca / DT
     J5 = release1 / DT
     J8 = F1 / DT
-    J9 = LTS_prev * b3
     J10 = release2 / DT
+    # Limit LTS -> LS transfer to what remains after evoked release from LTS.
+    # Process is J8 replenishes, but not available for immediate release or cycling back to LS, J10 immediate release then J9 transfer. 
+    J9 = jnp.minimum(LTS_prev / DT - J10, LTS_prev * b3)
 
     # Euler integration
     ES = jnp.maximum(ES_prev + DT * (-J1 + J4 + J5 + J10), 0.0)
     LS = jnp.maximum(LS_prev + DT * (+J1 - J2 + J3 - J4 - J8 + J9), 0.0)
     TS = jnp.maximum(TS_prev + DT * (+J2 - J3 - J5), 0.0)
     Ca = jnp.maximum(Ca_prev + DT * (-J6 + J7), 0.0)
-    LTS = LTS_prev + DT * (+J8 - J9 - J10)
+    LTS = jnp.maximum(LTS_prev + DT * (+J8 - J9 - J10), 0.0)
 
     new_hidden_state = {
         "ES": ES,
