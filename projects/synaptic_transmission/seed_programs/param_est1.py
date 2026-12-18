@@ -128,7 +128,6 @@ def parameter_estimator(data) -> dict[str, float]:
         "Pf": pf,
         "k": float(np.clip(transfer, 0.005, 0.8)),
         "k_1": 0.2,
-        "deltaca": 0.1,
         "cadecay": ca_decay,
         "k2rest": float(k2rest),
         "k1rest": float(k1rest),

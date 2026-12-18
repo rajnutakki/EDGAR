@@ -40,15 +40,16 @@ def model(hidden_state, y_prev, params):
     Ca_prev = hidden_state["Ca"]
     LTS_prev = hidden_state["LTS"]
 
+    deltaca = 0.11
+
     P = y_prev.get("stim_prev", y_prev.get("P_prev", 0.0))
 
     b1 = jnp.maximum(params["b1"], 0.0)
     b2 = jnp.maximum(params["b2"], 0.0)
     b3 = jnp.maximum(params["b3"], 0.0)
-    Pf = jnp.maximum(params["Pf"], 0.0)
-    k = jnp.maximum(params["k"], 0.0)
+    Pf = jnp.clip(params["Pf"], 0.0, 0.99)
+    k = jnp.clip(params["k"], 0.0, 1.0)
     k_1 = jnp.maximum(params["k_1"], 0.0)
-    deltaca = jnp.maximum(params["deltaca"], 0.0)
     cadecay = jnp.maximum(params["cadecay"], 0.0)
     k2rest = jnp.maximum(params["k2rest"], 0.0)
     k1rest = jnp.maximum(params["k1rest"], 0.0)
@@ -104,7 +105,6 @@ model.DEFAULT_PARAMS = {
     "Pf": 0.6,
     "k": 0.2,
     "k_1": 0.15,
-    "deltaca": 0.1,
     "cadecay": 0.01,
     "k2rest": 0.0002,
     "k1rest": 0.0003,

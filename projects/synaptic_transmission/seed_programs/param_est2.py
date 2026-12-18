@@ -113,7 +113,6 @@ def parameter_estimator(data) -> dict[str, float]:
         "NRPoverN": reserve_ratio,
         # J11 = k5*(target-RP)/target: k5/target is the relaxation rate.
         "k5": float(reserve_ratio * capacity * recovery * plateau),
-        "deltaca": 0.1,
         "cadecay": ca_decay,
         "k2rest": float(recovery * fraction),
         # J1 is an absolute supply flux, unlike model1's ES*k1.
