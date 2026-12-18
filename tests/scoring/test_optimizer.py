@@ -115,3 +115,44 @@ def test_scipy_loss_is_traced_once_for_samples_of_same_shape():
     assert np.allclose(params[0]["w"], [2.0, 3.0], atol=0.1)
     assert trajectories.shape[0] == 1
     assert np.isfinite(trajectories).all()
+
+
+def test_scipy_optimizer_applies_model_named_bounds_and_projects_starts():
+    def model(data, params):
+        return params["w"] * data["x"]
+
+    model.PARAM_BOUNDS = {"w": (0.0, 1.0)}
+    data = {"x": jnp.ones((1, 1)), "y": jnp.full((1, 1), 3.0)}
+
+    def loss(output, target):
+        return jnp.mean((output - target["y"]) ** 2, axis=-1)
+
+    optimizer = ScipyOptimizer(
+        model, loss, data, {"method": "Nelder-Mead", "options": {"maxiter": 80}}
+    )
+    params, trajectories = optimizer.optimize([{"w": jnp.array([-2.0])}])
+
+    assert 0.0 <= float(params[0]["w"][0]) <= 1.0
+    assert np.isclose(float(params[0]["w"][0]), 1.0, atol=1e-4)
+    # The first recorded objective is evaluated at the projected feasible start.
+    assert np.isclose(float(trajectories[0, 0]), 9.0)
+
+
+def test_scipy_optimizer_rejects_conflicting_named_and_positional_bounds():
+    def model(data, params):
+        return params["w"] * data["x"]
+
+    model.PARAM_BOUNDS = {"w": (0.0, 1.0)}
+    data = {"x": jnp.ones((1, 1)), "y": jnp.ones((1, 1))}
+
+    def loss(output, target):
+        return jnp.mean((output - target["y"]) ** 2, axis=-1)
+
+    optimizer = ScipyOptimizer(
+        model,
+        loss,
+        data,
+        {"bounds": [(0.0, 1.0)]},
+    )
+    with pytest.raises(ValueError, match="either model.PARAM_BOUNDS"):
+        optimizer.optimize([{"w": jnp.array([0.5])}])

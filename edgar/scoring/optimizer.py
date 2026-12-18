@@ -263,7 +263,13 @@ class AdamOptimizer(Optimizer):
 
 
 class ScipyOptimizer(Optimizer):
-    """Sequential SciPy minimization using scalar loss evaluations only."""
+    """Sequential SciPy minimization using scalar losses and optional named bounds.
+
+    Models may expose ``model.PARAM_BOUNDS`` as a mapping from top-level
+    parameter names to ``(lower, upper)`` pairs. These bounds are translated
+    into the flattened parameter order used by JAX and SciPy. Legacy positional
+    ``scipy_minimize.bounds`` remains supported for models without declarations.
+    """
 
     def __init__(
         self,
@@ -275,6 +281,59 @@ class ScipyOptimizer(Optimizer):
     ):
         super().__init__(model_fn, loss_fn, data_train, apply_model_fn)
         self.scipy_config = scipy_config or {}
+
+    def _bounds_for(self, params):
+        """Resolve model-declared named bounds in JAX's flattened leaf order."""
+        declared = getattr(self.model_fn, "PARAM_BOUNDS", None)
+        configured = self.scipy_config.get("bounds")
+        if declared is not None and configured is not None:
+            raise ValueError(
+                "Specify either model.PARAM_BOUNDS or scipy_minimize.bounds, not both"
+            )
+        if declared is None:
+            return configured
+
+        leaves, _ = jax.tree_util.tree_flatten_with_path(params)
+        names = []
+        for path, _ in leaves:
+            if not path or not hasattr(path[0], "key"):
+                raise ValueError("Named model bounds require a parameter dictionary")
+            names.append(path[0].key)
+        unknown = set(declared) - set(names)
+        if unknown:
+            raise ValueError(
+                f"Bounds declared for unknown parameters: {sorted(unknown)}"
+            )
+        bounds = []
+        for name in names:
+            bound = declared.get(name, (None, None))
+            if not isinstance(bound, (tuple, list)) or len(bound) != 2:
+                raise ValueError(f"Invalid bound for parameter {name!r}: {bound!r}")
+            lower, upper = bound
+            for endpoint in (lower, upper):
+                if endpoint is not None and not np.isfinite(endpoint):
+                    raise ValueError(
+                        f"Bounds for {name!r} must use finite endpoints or None"
+                    )
+            if lower is not None and upper is not None and lower > upper:
+                raise ValueError(f"Lower bound exceeds upper bound for {name!r}")
+            bounds.append((lower, upper))
+        return bounds
+
+    def _project_initial(self, params):
+        """Project a parameter dictionary into any declared model bounds."""
+        declared = getattr(self.model_fn, "PARAM_BOUNDS", None)
+        if not declared:
+            return params
+        unknown = set(declared) - set(params)
+        if unknown:
+            raise ValueError(
+                f"Bounds declared for unknown parameters: {sorted(unknown)}"
+            )
+        return {
+            name: jnp.clip(value, *declared[name]) if name in declared else value
+            for name, value in params.items()
+        }
 
     def optimize(self, params_inits):
         from scipy.optimize import minimize
@@ -313,11 +372,13 @@ class ScipyOptimizer(Optimizer):
                 sample_initial = jax.tree_util.tree_map(
                     lambda leaf: leaf[sample_idx], initial
                 )
+                sample_initial = self._project_initial(sample_initial)
                 sample_data = jax.tree_util.tree_map(
                     lambda leaf: jnp.expand_dims(leaf[sample_idx], axis=0),
                     self.data_train,
                 )
                 flat, _ = ravel_pytree(sample_initial)
+                bounds = self._bounds_for(sample_initial)
                 trace = []
 
                 def objective(values):
@@ -333,7 +394,7 @@ class ScipyOptimizer(Optimizer):
                     np.asarray(flat, dtype=float),
                     method=self.scipy_config.get("method"),
                     tol=self.scipy_config.get("tol"),
-                    bounds=self.scipy_config.get("bounds"),
+                    bounds=bounds,
                     options=self.scipy_config.get("options"),
                     callback=callback,
                 )

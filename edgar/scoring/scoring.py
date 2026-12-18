@@ -284,6 +284,24 @@ def _worker(
         params_inits = [
             _get_params(fn, program.default_params, data_train) for fn in param_est_fns
         ]
+        # Keep reported initial losses consistent with the feasible values passed
+        # to the optimizer when the model declares named parameter bounds.
+        declared_bounds = getattr(model_fn, "PARAM_BOUNDS", None)
+        if declared_bounds:
+            unknown = set(declared_bounds) - set(program.default_params)
+            if unknown:
+                raise ValueError(
+                    f"Bounds declared for unknown parameters: {sorted(unknown)}"
+                )
+            params_inits = [
+                {
+                    name: jnp.clip(value, *declared_bounds[name])
+                    if name in declared_bounds
+                    else value
+                    for name, value in params.items()
+                }
+                for params in params_inits
+            ]
 
         # 2. Compute initial losses for each
         initial_losses = [
